@@ -374,7 +374,8 @@ def _run_report(snapshot, access, report, continue_on_error, *, retry):
     download._check_cookie_paths(access, snapshot.output, path)
     if path is not None:
         resolved = path.resolve()
-        if resolved == snapshot.output or (resolved.parent == snapshot.output and any(
+        output = snapshot.output.resolve()
+        if resolved == output or (resolved.parent == output and any(
             _valid_name(resolved.name, entry.video_id, entry.language, True) for entry in entries
         )):
             raise download.DownloadError("Subtitle report must differ from output directory and track paths")
