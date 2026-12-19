@@ -45,6 +45,25 @@ A watch link containing a playlist still selects only that video.
 Existing files are preserved and interrupted downloads can resume.
 After this feature is released, install it with `pip install "youtube3[download]"`.
 
+Download subtitle files alone from Python with the same optional download extra.
+
+```python
+from youtube3.download import download_subtitles, plan_subtitles
+
+plan = plan_subtitles("BaW_jenozKc", "./subs", ["de", "en"], auto_subtitles=True)
+for track in download_subtitles(plan):
+    print(track.language, track.status, track.path)
+```
+
+Planning validates local arguments without loading yt-dlp or creating files.
+Execution looks up the video once, matches each exact language, prefers manual
+tracks and uses original automatic captions when opted in. It prefers VTT and
+keeps the original format otherwise. Automatic files have an additional
+`.auto` suffix before the extension. Each complete file is published atomically.
+A missing track leaves other languages eligible for download. Subtitle files
+are independent of media download archives.
+
+
 Preview a public playlist, or a range using **1-based, inclusive** positions:
 
 ```bash
