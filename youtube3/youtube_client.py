@@ -7,7 +7,7 @@ from googleapiclient.errors import HttpError
 
 from . import profiles
 from .auth import SAVED, credentials_from_info, load_credentials
-from .channel import video_record
+from .channel import _channel_filter, video_record
 from .exceptions import ChannelNotFoundException
 from .likes import LIKES_PLAYLIST, liked_record
 from .publish import WRITABLE_STATUS, thumbnail_upload, writable
@@ -226,13 +226,32 @@ class YoutubeClient:
     def get_channels(self):
         return self.youtube.channels().list(part="contentDetails", mine=True).execute()
 
-    def uploads_playlist(self):
-        """The id of the uploads playlist of the channel this client acts on."""
-        channels = self.get_channels()
+    @staticmethod
+    def _uploads_resource(channels):
         try:
-            return channels["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
+            item = channels["items"][0]
+            playlist_id = item["contentDetails"]["relatedPlaylists"]["uploads"]
         except (KeyError, IndexError):
             raise ChannelNotFoundException("this channel has no uploads playlist") from None
+        return item.get("id"), playlist_id
+
+    def uploads_playlist(self):
+        """The id of the uploads playlist of the channel this client acts on."""
+        return self._uploads_resource(self.get_channels())[1]
+
+    def resolve_uploads(self, channel=None):
+        """Return (channel ID, uploads playlist ID) for an ID, @handle, or active channel."""
+        criteria = _channel_filter(channel)
+        if "mine" in criteria:
+            channels = self.get_channels()
+        elif "id" in criteria:
+            channels = self.list_channels(criteria["id"])
+        else:
+            channels = self.youtube.channels().list(part="contentDetails", **criteria).execute()
+        channel_id, playlist_id = self._uploads_resource(channels)
+        if not channel_id or not playlist_id:
+            raise ChannelNotFoundException("cannot resolve this channel's uploads")
+        return channel_id, playlist_id
 
     def iterate_subscriptions_in_channel(self):
         items, nextPageToken = self.get_subscriptions_channel_ids()
@@ -256,11 +275,16 @@ class YoutubeClient:
 
     def iterate_channel_videos(self):
         """Yield a record per video uploaded to the channel this client acts on, newest first."""
-        for page in self.iterate_videos_in_playlist(self.uploads_playlist()):
+        for item, details in self._iterate_upload_resources(self.uploads_playlist()):
+            yield video_record(item, details)
+
+    def _iterate_upload_resources(self, playlist):
+        for page in self.iterate_videos_in_playlist(playlist):
             items = page["items"]
             details = self.video_details([item["contentDetails"]["videoId"] for item in items])
             for item in items:
-                yield video_record(item, details.get(item["contentDetails"]["videoId"]))
+                yield item, details.get(item["contentDetails"]["videoId"])
+
 
     def playlist_snippet(self, playlistId):
         playlist_result = self.youtube.playlists().list(part="snippet", id=playlistId).execute()

@@ -4,19 +4,21 @@ from pathlib import Path
 
 from googleapiclient.errors import HttpError
 
+from youtube3 import ChannelNotFoundException
 from youtube3.cli import common
 from youtube3.cli.download_options import (
     access_options, add_access_arguments, add_transfer_arguments, show_subtitle_result, transfer_options,
 )
 from youtube3.download import DownloadError
-from youtube3.subtitle_batch import download_subtitle_batch, plan_liked_subtitles
+from youtube3.subtitle_batch import download_subtitle_batch, plan_channel_subtitles, plan_liked_subtitles
 
 
 def _preview(plan):
     print(f"{plan.source}\nOutput: {plan.output}\nLanguages: {', '.join(plan.languages)}")
     if plan.auto_subtitles:
         print("Original automatic captions allowed")
-    print(f"UTC range: {plan.after or 'any start'} (inclusive) to {plan.before or 'any end'} (exclusive)")
+    date_basis = "Publication date" if plan.channel_id else "Like date"
+    print(f"{date_basis} (UTC): {plan.after or 'any start'} (inclusive) to {plan.before or 'any end'} (exclusive)")
     print(f"Transfer: {plan.transfer.description()}")
     print(f"Cookies: {'requested' if plan.access.enabled else 'none'}")
     for video_id, timestamp in zip(plan.video_ids, plan.dates, strict=True):
@@ -30,6 +32,10 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--likes", action="store_true", help="select current likes from the active profile")
     source.add_argument("--from", type=Path, dest="export", help="select from a saved likes export")
+    source.add_argument("--channel", help="select public uploads from this channel ID or @handle")
+    source.add_argument("--my-channel", action="store_true", help="select uploads from the active profile")
+    parser.add_argument("--published-after", help="inclusive UTC publication date (YYYY-MM-DD)")
+    parser.add_argument("--published-before", help="exclusive UTC publication date (YYYY-MM-DD)")
     parser.add_argument("--liked-after", help="inclusive UTC date of the like (YYYY-MM-DD)")
     parser.add_argument("--liked-before", help="exclusive UTC date of the like (YYYY-MM-DD)")
     parser.add_argument("--only-channel", help="only include liked videos from this channel ID")
@@ -46,17 +52,29 @@ def main():
     args = parser.parse_args()
     if args.report is not None and not args.apply:
         parser.error("--report requires --apply")
+    channel_source = args.channel is not None or args.my_channel
+    if channel_source and any(value is not None for value in (args.liked_after, args.liked_before, args.only_channel)):
+        parser.error("--liked-after, --liked-before and --only-channel require --likes or --from")
+    if not channel_source and (args.published_after is not None or args.published_before is not None):
+        parser.error("--published-after and --published-before require --channel or --my-channel")
 
     def records():
         yield from common.client(args).iterate_liked_videos()
 
     try:
-        plan = plan_liked_subtitles(
-            records() if args.likes else None, export=args.export, output=args.output,
-            languages=tuple(language.strip() for language in args.subtitles.split(",")),
-            auto_subtitles=args.auto_subtitles, liked_after=args.liked_after, liked_before=args.liked_before,
-            only_channel=args.only_channel, transfer=transfer_options(args), access=access_options(args, parser),
-        )
+        options = dict(output=args.output, languages=tuple(code.strip() for code in args.subtitles.split(",")),
+                       auto_subtitles=args.auto_subtitles, transfer=transfer_options(args),
+                       access=access_options(args, parser))
+        if channel_source:
+            plan = plan_channel_subtitles(
+                lambda: common.client(args), channel=args.channel, my_channel=args.my_channel,
+                published_after=args.published_after, published_before=args.published_before, **options,
+            )
+        else:
+            plan = plan_liked_subtitles(
+                records() if args.likes else None, export=args.export, liked_after=args.liked_after,
+                liked_before=args.liked_before, only_channel=args.only_channel, **options,
+            )
         _preview(plan)
         if args.apply:
             show_subtitle_result(download_subtitle_batch(plan, continue_on_error=args.continue_on_error,
@@ -65,7 +83,7 @@ def main():
             print("Preview only. Add --apply to check tracks and download subtitles.")
     except HttpError:
         parser.exit(1, "Error: Could not read YouTube selection.\n")
-    except (DownloadError, ValueError) as error:
+    except (ChannelNotFoundException, DownloadError, ValueError) as error:
         parser.exit(1, f"Error: {error}\n")
 
 
