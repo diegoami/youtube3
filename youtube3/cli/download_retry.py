@@ -5,8 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from youtube3.download import DownloadError
-from youtube3.download_batch import download_batch, retry_plan
-from youtube3.cli.download_options import add_access_arguments, access_options, retry_count
+from youtube3.download_batch import _media_retry_plan, _read_report, download_batch
+from youtube3.subtitle_batch import _subtitle_retry_plan
+from youtube3.cli.download_options import add_access_arguments, access_options, retry_count, show_subtitle_result
 
 
 def main():
@@ -25,7 +26,11 @@ def main():
         parser.error("--report requires --apply")
     access = access_options(args, parser)
     try:
-        plan, quality = retry_plan(args.source)
+        payload = _read_report(args.source)
+        if isinstance(payload, dict) and payload.get("kind") == "subtitles":
+            _retry_subtitles(payload, args, access, parser)
+            return
+        plan, quality = _media_retry_plan(payload)
         plan = replace(plan, access=access)
         if args.sleep_interval is not None:
             plan = replace(plan, transfer=replace(plan.transfer, sleep_interval=args.sleep_interval))
@@ -45,6 +50,20 @@ def main():
             print("Preview only: no network access or files written. Add --apply to retry.")
     except (ValueError, DownloadError) as error:
         parser.exit(1, f"Error: {error}\n")
+
+
+def _retry_subtitles(payload, args, access, parser):
+    plan = _subtitle_retry_plan(payload, access, args.sleep_interval)
+    print(f"Subtitle retry\nOutput: {plan.output}\nTransfer: {plan.transfer.description()}")
+    print(f"Cookies: {'requested' if access.enabled else 'required again' if plan.requires_cookies else 'none'}")
+    pending = plan.pending
+    for video, language in pending:
+        print(f"[retry] {video} {language}")
+    print(f"{len(pending)} subtitle tracks selected for retry")
+    if args.apply:
+        show_subtitle_result(plan.apply(report=args.report, continue_on_error=args.continue_on_error), parser)
+    else:
+        print("Preview only: no network access or files written. Add --apply to retry.")
 
 
 if __name__ == "__main__":

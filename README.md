@@ -84,6 +84,26 @@ From Python, call `plan_liked_subtitles(client.iterate_liked_videos(), languages
 or `plan_liked_subtitles(export="EXPORT.json", languages=["de"])` from
 `youtube3.subtitle_batch`, then pass the plan to `download_subtitle_batch(plan)`.
 
+Use a new report path with `--apply` to checkpoint each track as it finishes.
+
+```bash
+youtube3 download subtitles --from EXPORT.json --subtitles de,en --apply --report subtitles-run.json
+youtube3 download retry subtitles-run.json
+youtube3 download retry subtitles-run.json --apply --report subtitles-resumed.json
+```
+
+Retry uses the report's frozen selection. It checks completed file contents
+and retries failed, unattempted, missing or damaged **files**. Tracks that
+were reported as missing or unavailable remain recorded for a future fresh
+selection. Supply cookie access again if the initial run used it. Retry
+preview only reads the report and completed local files. The optional new
+report carries forward completed and outstanding tracks.
+
+In Python, pass `report=` to `download_subtitle_batch`. Load recovery with
+`plan_subtitle_retry("subtitles-run.json")` from `youtube3.subtitle_batch`.
+Inspect `retry.pending` and call `retry.apply(report="subtitles-resumed.json")`
+when ready.
+
 Preview a public playlist, or a range using **1-based, inclusive** positions:
 
 ```bash
