@@ -636,7 +636,7 @@ class _SubtitleLogger(_DownloadLogger):
     error = warning
 
 
-def _subtitle_results(plan):
+def _subtitle_results(plan, *, replace_existing=()):
     yt_dlp = _backend()
     options = dict(plan.transfer.backend_options(), quiet=True, skip_download=True,
                    noplaylist=True, ignore_no_formats_error=True,
@@ -680,7 +680,7 @@ def _subtitle_results(plan):
             try:
                 _check_cookie_paths(plan.access, path)
                 status = "already_present"
-                if not _complete_subtitle(path):
+                if language in replace_existing or not _complete_subtitle(path):
                     _save_subtitle(downloader, info, track, path)
                     status = "saved"
             except errors as error:

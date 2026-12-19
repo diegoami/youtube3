@@ -5,7 +5,9 @@ from pathlib import Path
 from googleapiclient.errors import HttpError
 
 from youtube3.cli import common
-from youtube3.cli.download_options import access_options, add_access_arguments, add_transfer_arguments, transfer_options
+from youtube3.cli.download_options import (
+    access_options, add_access_arguments, add_transfer_arguments, show_subtitle_result, transfer_options,
+)
 from youtube3.download import DownloadError
 from youtube3.subtitle_batch import download_subtitle_batch, plan_liked_subtitles
 
@@ -22,16 +24,6 @@ def _preview(plan):
     print(f"{len(plan.video_ids)} selected; {plan.unavailable} unavailable; {plan.missing_dates} missing dates")
 
 
-def _show_result(result, parser):
-    for entry in result.entries:
-        print(f"{entry.video_id} {entry.language}: {entry.status.replace('_', ' ')}"
-              + (f" ({entry.path})" if entry.path else "")
-              + (" (rate limit or bot challenge)" if entry.blocked else ""))
-    print(result.summary())
-    if result.failed:
-        parser.exit(1, "Some subtitle transfers failed.\n")
-
-
 def main():
     parser = common.parser("Preview a selection of videos and download subtitle files with --apply.")
     parser.prog = "youtube3 download subtitles"
@@ -44,6 +36,7 @@ def main():
     parser.add_argument("--subtitles", required=True, help="comma-separated exact language codes, e.g. de,en")
     parser.add_argument("--auto-subtitles", action="store_true", help="allow original automatic captions")
     parser.add_argument("--output", type=Path, default=Path("subs"), help="output folder (default: subs)")
+    parser.add_argument("--report", type=Path, help="checkpoint to a new JSON file (requires --apply)")
     parser.add_argument("--continue-on-error", action="store_true", help="continue after ordinary failures; blocks stop")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="download the displayed selection")
@@ -51,6 +44,8 @@ def main():
     add_transfer_arguments(parser)
     add_access_arguments(parser)
     args = parser.parse_args()
+    if args.report is not None and not args.apply:
+        parser.error("--report requires --apply")
 
     def records():
         yield from common.client(args).iterate_liked_videos()
@@ -64,7 +59,8 @@ def main():
         )
         _preview(plan)
         if args.apply:
-            _show_result(download_subtitle_batch(plan, continue_on_error=args.continue_on_error), parser)
+            show_subtitle_result(download_subtitle_batch(plan, continue_on_error=args.continue_on_error,
+                                                 report=args.report), parser)
         else:
             print("Preview only. Add --apply to check tracks and download subtitles.")
     except HttpError:

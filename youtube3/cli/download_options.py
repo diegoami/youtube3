@@ -86,3 +86,13 @@ def media_options(args, parser):
         return media
     except ValueError as error:
         parser.error(str(error))
+
+
+def show_subtitle_result(result, parser):
+    for entry in result.entries:
+        print(f"{entry.video_id} {entry.language}: {entry.status.replace('_', ' ')}"
+              + (f" ({entry.path})" if entry.path else "")
+              + (" (rate limit or bot challenge)" if entry.blocked else ""))
+    print(result.summary())
+    if result.failed:
+        parser.exit(1, "Some subtitle transfers failed.\n")

@@ -120,12 +120,19 @@ def download_batch(plan, *, quality=None, continue_on_error=False, report=None):
     return BatchResult(tuple(entries))
 
 
-def retry_plan(report):
-    """Load only failed entries from a versioned report; no network or file writes."""
+def _read_report(report):
     try:
-        payload = json.loads(Path(report).expanduser().read_text(encoding="utf-8"))
+        return json.loads(Path(report).expanduser().read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError) as error:
         raise download.DownloadError(f"Cannot read download report: {error}") from None
+
+
+def retry_plan(report):
+    """Load only failed media entries; no network or file writes."""
+    return _media_retry_plan(_read_report(report))
+
+
+def _media_retry_plan(payload):
     try:
         version = payload["schema_version"]
         if type(version) is not int or version not in {1, 2, 3, 4}:
