@@ -171,3 +171,15 @@ def test_retry_report_cannot_overwrite_track_through_output_alias(monkeypatch, t
     with pytest.raises(download.DownloadError, match="must differ from output directory and track paths"):
         plan_subtitle_retry(source).apply(report=track)
     assert not track.exists()
+
+
+@pytest.mark.parametrize("filename", ["BAW_JENOZKC.DE.VTT", "BAW_JENOZKC.DE.AUTO.VTT"])
+def test_report_guard_matches_pending_track_regardless_of_case(monkeypatch, tmp_path, filename):
+    initial = plan(tmp_path)
+    target = initial.output / filename
+    monkeypatch.setattr(download, "_subtitle_results", lambda selection, **kwargs: (
+        download.SubtitleResult(selection.video_id, language, "missing") for language in selection.languages
+    ))
+    with pytest.raises(download.DownloadError, match="must differ from output directory and track paths"):
+        download_subtitle_batch(initial, report=target)
+    assert not target.exists()
