@@ -13,7 +13,7 @@ COMMANDS = {
     "artwork": {"render": "artwork_render", "playlist": "artwork_playlist", "apply": "artwork_apply"},
     "captions": {"list": "captions_list", "upload": "captions_upload", "replace": "captions_replace"},
     "download": {"video": "download_video", "playlist": "download_playlist", "formats": "download_formats",
-                 "retry": "download_retry", "subtitles": "download_subtitles"},
+                 "retry": "download_retry", "subtitles": "download_subtitles", "subtitle-text": "subtitle_text"},
     "profiles": "profiles",
     "likes": {
         "export": "export_liked_videos",

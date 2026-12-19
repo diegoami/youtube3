@@ -1,6 +1,7 @@
 """Owned-video subtitle plans and explicit, single-attempt media writes."""
 
 import hashlib
+from html import unescape
 from io import BytesIO
 from pathlib import Path
 import re
@@ -32,7 +33,7 @@ def _time(value, *, srt):
     return ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis
 
 
-def _content(path):
+def _read_caption(path):
     path = Path(path).expanduser().resolve()
     if path.suffix.lower() not in ('.srt', '.vtt'):
         raise ValueError('Captions must be timed UTF-8 .srt or .vtt files')
@@ -46,14 +47,19 @@ def _content(path):
         text = data.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
     except UnicodeError:
         raise ValueError('Caption file must use UTF-8') from None
-    srt = path.suffix.lower() == '.srt'
     if '\x00' in text:
         raise ValueError('Caption file contains invalid text')
-    blocks = re.split(r'\n[ \t]*\n', text.strip())
+    return path, data, text
+
+
+def _timed_cues(text, *, srt, allow_empty=False):
+    # YouTube uses space-only WebVTT payload lines to position or clear captions.
+    separator = r'\n{2,}' if allow_empty and not srt else r'\n[ \t]*\n'
+    blocks = re.split(separator, text.strip())
     if not srt:
         if not re.fullmatch(r'WEBVTT(?:[ \t].*)?(?:\n[^\n]*)*', blocks.pop(0)):
             raise ValueError('VTT file needs a WEBVTT header')
-    cues = 0
+    cues = []
     for block in blocks:
         lines = block.splitlines()
         if not lines:
@@ -64,20 +70,56 @@ def _content(path):
             if srt and not lines[0].isdigit():
                 raise ValueError('SRT cue needs a numeric index')
             lines = lines[1:]
-        if len(lines) < 2 or not any(line.strip() for line in lines[1:]):
+        if not lines or (not allow_empty and not any(line.strip() for line in lines[1:])):
             raise ValueError('Caption cue needs timing and text')
         match = re.fullmatch(r'(\S+)\s+-->\s+(\S+)(?:[ \t]+.*)?', lines[0])
-        if not match or _time(match[1], srt=srt) >= _time(match[2], srt=srt):
+        if not match:
             raise ValueError('Caption cue must end after it starts')
-        cues += 1
+        start, end = (_time(match[index], srt=srt) for index in (1, 2))
+        if start >= end:
+            raise ValueError('Caption cue must end after it starts')
+        cues.append((start, end, lines[1:]))
     if not cues:
         raise ValueError('Caption file needs at least one timed cue')
+    return cues
+
+
+def _content(path):
+    path, data, text = _read_caption(path)
+    _timed_cues(text, srt=path.suffix.lower() == '.srt')
     return {'path': str(path), 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}, data
 
 
 def check_caption(path):
     """Validate basic timed SRT/VTT and fingerprint the exact upload bytes."""
     return _content(path)[0]
+
+
+_CUE_MARKUP = re.compile(
+    r'</?(?:b|c|font|i|lang|rt|ruby|u|v)(?=[.\s>])[^<>]*>|<\d{2,}:(?:\d{2}:)?\d{2}\.\d{3}>'
+)
+
+
+def caption_text(path):
+    """Return UTF-8-ready plain text from a timed SRT or WebVTT file."""
+    path, _, text = _read_caption(path)
+    transcript = []
+    previous_lines, previous_end = [], -1
+    for start, end, cue_lines in _timed_cues(text, srt=path.suffix.lower() == '.srt', allow_empty=True):
+        lines = [unescape(_CUE_MARKUP.sub('', line)).strip() for line in cue_lines]
+        lines = [line for line in lines if line]
+        repeated = 0
+        if start <= previous_end:
+            # Rolling captions often carry the previous cue's last line forward.
+            for overlap in range(min(len(previous_lines), len(lines)), 0, -1):
+                if previous_lines[-overlap:] == lines[:overlap]:
+                    repeated = overlap
+                    break
+        transcript.extend(lines[repeated:])
+        previous_lines, previous_end = lines, end
+    if not transcript:
+        raise ValueError('Caption file contains no plain text')
+    return '\n'.join(transcript) + '\n'
 
 
 def validate_settings(settings):
