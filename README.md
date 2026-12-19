@@ -99,6 +99,14 @@ completed and outstanding tracks. Retry verifies completed files against their
 recorded SHA-256 digests. Reports never store cookie paths, browser or profile
 details, cookie contents, or backend error text.
 
+Convert a saved WebVTT or SRT track to UTF-8 plain text without timestamps or
+cue formatting. The command keeps the subtitle file and refuses to overwrite
+an existing text file. Omit `--out` to write alongside the subtitle.
+
+```bash
+youtube3 download subtitle-text subs/VIDEO_ID.uk.auto.vtt --out ukrainian.txt
+```
+
 Cookie access is opt-in through `--cookies FILE` or `--cookies-from-browser BROWSER`.
 Use `--sleep-interval SECONDS` to pace video lookups. A retry uses the saved
 interval unless you supply a new one. With cookies enabled, the console
