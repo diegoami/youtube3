@@ -254,9 +254,13 @@ def _digest(path):
     return None
 
 
-def _valid_name(name, video, language, allow_auto):
+def _valid_name(name, video, language, allow_auto, *, ignore_case=False):
+    if not isinstance(name, str):
+        return False
+    if ignore_case:
+        name, video, language = name.casefold(), video.casefold(), language.casefold()
     auto = r"(?:\.auto)?" if allow_auto else ""
-    return isinstance(name, str) and re.fullmatch(
+    return re.fullmatch(
         rf"{re.escape(video)}\.{re.escape(language)}{auto}\.[A-Za-z0-9]{{1,12}}", name,
     ) is not None
 
@@ -376,7 +380,8 @@ def _run_report(snapshot, access, report, continue_on_error, *, retry):
         resolved = path.resolve()
         output = snapshot.output.resolve()
         if resolved == output or (resolved.parent == output and any(
-            _valid_name(resolved.name, entry.video_id, entry.language, True) for entry in entries
+            _valid_name(resolved.name, entry.video_id, entry.language, allow_auto=True, ignore_case=True)
+            for entry in entries
         )):
             raise download.DownloadError("Subtitle report must differ from output directory and track paths")
         _checkpoint(path, snapshot.payload(entries), create=True)

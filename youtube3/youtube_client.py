@@ -281,9 +281,15 @@ class YoutubeClient:
     def _iterate_upload_resources(self, playlist):
         for page in self.iterate_videos_in_playlist(playlist):
             items = page["items"]
-            details = self.video_details([item["contentDetails"]["videoId"] for item in items])
-            for item in items:
-                yield item, details.get(item["contentDetails"]["videoId"])
+            try:
+                video_ids = [item["contentDetails"]["videoId"] for item in items]
+            except (KeyError, TypeError):
+                raise ValueError("Invalid video ID in channel uploads") from None
+            if any(not isinstance(video_id, str) or not video_id for video_id in video_ids):
+                raise ValueError("Invalid video ID in channel uploads")
+            details = self.video_details(video_ids)
+            for item, video_id in zip(items, video_ids, strict=True):
+                yield item, details.get(video_id)
 
 
     def playlist_snippet(self, playlistId):

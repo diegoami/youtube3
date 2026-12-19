@@ -105,3 +105,26 @@ def test_rate_limit_leaves_later_tracks_unattempted(backend, tmp_path, monkeypat
     first, second = download.download_subtitles(plan)
     assert (first.status, first.blocked, second.status) == ("failed", True, "unattempted")
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(("message", "reason"), [
+    ("Connection reset", "Could not transfer subtitles"),
+    ("HTTP Error 403: https://example.test/timedtext?sig=synthetic-secret", "HTTP 403"),
+])
+@pytest.mark.parametrize("cookies", [False, True])
+def test_transfer_failure_diagnostics(backend, tmp_path, monkeypatch, capsys, message, reason, cookies):
+    def fail(*args, **kwargs):
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(download._backend().YoutubeDL, "dl", fail)
+    monkeypatch.setattr(download, "_runtime_options", lambda **kwargs: {})
+    access = download.AccessOptions(browser="firefox") if cookies else download.AccessOptions()
+    plan = download.plan_subtitles(VIDEO, tmp_path, ["fr"], access=access)
+    (result,) = download.download_subtitles(plan)
+    assert result.status == "failed"
+    out, err = capsys.readouterr()
+    assert "https://" not in out + err and "synthetic-secret" not in out + err
+    if cookies:
+        assert out == err == ""
+    else:
+        assert reason in err

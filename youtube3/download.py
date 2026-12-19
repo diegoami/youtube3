@@ -626,14 +626,23 @@ def _save_subtitle(downloader, info, track, path):
 class _SubtitleLogger(_DownloadLogger):
     """Track blocks signalled by the backend while suppressing signed URLs."""
 
-    def __init__(self):
-        super().__init__(quiet=True, sensitive=True)
+    def __init__(self, *, sensitive):
+        super().__init__(quiet=True, sensitive=sensitive)
         self.blocked = False
 
     def warning(self, message):
         self.blocked |= _failure_message(message) != message
 
     error = warning
+
+    def failure(self, message, context):
+        self.error(message)
+        if self.sensitive:
+            return
+        # Backend messages can embed signed URLs even without cookies.
+        status = re.search(r"\bHTTP(?:\s+(?:Error|status))?\s*:?\s*([45][0-9]{2})\b", message, re.IGNORECASE)
+        suffix = f" (HTTP {status[1]})" if status else ""
+        print(f"Error: {context}{suffix}.", file=sys.stderr)
 
 
 def _subtitle_results(plan, *, replace_existing=()):
@@ -642,7 +651,7 @@ def _subtitle_results(plan, *, replace_existing=()):
                    noplaylist=True, ignore_no_formats_error=True,
                    extractor_args={"youtube": {"skip": ["translated_subs"]}})
     _session_options(options, plan.access)
-    logger = options["logger"] = _SubtitleLogger()
+    logger = options["logger"] = _SubtitleLogger(sensitive=plan.access.enabled)
     backend_error = getattr(yt_dlp.utils, "YoutubeDLError", yt_dlp.utils.DownloadError)
     errors = (backend_error, OSError, DownloadError, ValueError)
     if hasattr(yt_dlp, "networking"):
@@ -652,7 +661,7 @@ def _subtitle_results(plan, *, replace_existing=()):
         try:
             info = downloader.extract_info(video_url(plan.video_id), download=False)
         except errors as error:
-            logger.error(str(error))
+            logger.failure(str(error), "Could not read subtitle availability")
             unavailable = re.search(r"video (?:is )?(?:unavailable|private|has been removed)|private video",
                                     str(error), re.IGNORECASE)
             status = "unavailable" if unavailable and not logger.blocked else "failed"
@@ -684,7 +693,7 @@ def _subtitle_results(plan, *, replace_existing=()):
                     _save_subtitle(downloader, info, track, path)
                     status = "saved"
             except errors as error:
-                logger.error(str(error))
+                logger.failure(str(error), "Could not transfer subtitles")
                 yield SubtitleResult(plan.video_id, language, "failed", blocked=logger.blocked)
             else:
                 yield SubtitleResult(plan.video_id, language, status, path, logger.blocked)

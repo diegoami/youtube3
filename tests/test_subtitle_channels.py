@@ -83,6 +83,17 @@ def cli(monkeypatch, *args):
     main.main()
 
 
+@pytest.mark.parametrize("malformed", [{}, {"contentDetails": {}}, {"contentDetails": {"videoId": None}}])
+def test_malformed_upload_item_exits_cleanly(monkeypatch, fake, capsys, malformed):
+    yt = fake(lookup(), {"items": [malformed]})
+    monkeypatch.setattr(common, "client", lambda args: yt.client)
+    with pytest.raises(SystemExit) as exc:
+        cli(monkeypatch, "--channel", "@example", "--dry-run")
+    assert exc.value.code == 1
+    assert capsys.readouterr().err == "Error: Invalid video ID in channel uploads\n"
+    assert [request.path for request in yt.requests] == ["channels", "playlistItems"]
+
+
 @pytest.mark.parametrize("args", [
     ("--channel", "@example", "--likes"),
     ("--channel", "@example", "--liked-after", "2026-10-01"),

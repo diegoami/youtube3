@@ -48,11 +48,12 @@ After this feature is released, install it with `pip install "youtube3[download]
 ### Subtitle downloads
 
 Use the download extra to save subtitle files without transferring audio or video.
-Choose one source and preview its selection before adding `--apply`.
+Choose one source and preview its selection with `--dry-run`, the default.
+Add `--apply` when you are ready to retrieve tracks.
 
 ```bash
 youtube3 download subtitles --likes --profile my-channel --liked-after 2026-10-01 --liked-before 2026-11-01 --subtitles de,en
-youtube3 download subtitles --from EXPORT.json --subtitles de,en --auto-subtitles --output subs
+youtube3 download subtitles --from EXPORT.json --subtitles de,en --auto-subtitles --output subs --dry-run
 youtube3 download subtitles --channel @example --published-after 2026-10-01 --published-before 2026-11-01 --subtitles de
 youtube3 download subtitles --my-channel --profile my-channel --subtitles de
 ```
@@ -64,6 +65,9 @@ youtube3 download subtitles --my-channel --profile my-channel --subtitles de
   channel ID or `@handle` and lists public uploads, including Shorts and archived
   streams when the uploads playlist includes them. `--my-channel` selects uploads
   visible to the active OAuth profile. Preview shows the resolved channel ID.
+  Even with a narrow date range, discovery scans every uploads playlist page
+  and fetches video details for each nonempty page. This costs quota but avoids
+  assuming that playlist order matches the video's publication date.
 - Date ranges use UTC with an inclusive start and an exclusive end. The
   preview displays the selected IDs and skip counts without checking tracks
   or writing output. OAuth for account and channel discovery is separate from
@@ -91,7 +95,14 @@ or uploads. Applying the retry transfers failed or unattempted tracks and
 repairs missing or damaged completed files. Tracks previously reported as
 missing or unavailable can be checked in a fresh selection. Supply cookie access
 again if the initial run used it. The optional new report carries forward
-completed and outstanding tracks.
+completed and outstanding tracks. Retry verifies completed files against their
+recorded SHA-256 digests. Reports never store cookie paths, browser or profile
+details, cookie contents, or backend error text.
+
+Cookie access is opt-in through `--cookies FILE` or `--cookies-from-browser BROWSER`.
+Use `--sleep-interval SECONDS` to pace video lookups. A retry uses the saved
+interval unless you supply a new one. With cookies enabled, the console
+suppresses backend failure diagnostics and still shows per-track status.
 
 Plan a single video locally from Python, or use the same batch functions as the CLI.
 
@@ -890,6 +901,7 @@ from it on https://myactivity.google.com.
 
 The methods of `YoutubeClient`:
 
+-   `signed_in_channel`: Return the ID and title of the channel the client acts on, cached after the first lookup.
 -   `login`: Log in with the client secrets and a saved token, and return the API service.
 -   `list_channels`: Retrieve information about YouTube channels using their IDs.
 -   `like_video`: Like a video by providing its ID.
@@ -913,7 +925,7 @@ The methods of `YoutubeClient`:
 -   `get_subscriptions_channel_ids`: Retrieve one page of the IDs and titles of the channels you are subscribed to.
 -   `get_channels`: Retrieve your own channel's content details.
 -   `uploads_playlist`: Retrieve the id of your own channel's uploads playlist.
--   `resolve_uploads`: Resolve the channel and uploads playlist IDs from a channel ID, handle or active profile.
+-   `resolve_uploads(channel=None)`: Return `(channel_id, uploads_playlist_id)` for a channel ID, `@handle` or the active channel. The [subtitle CLI](#subtitle-downloads) uses this for upload selection and resumes saved reports through `youtube3 download retry`.
 -   `iterate_channel_videos`: Iterate over the videos uploaded to your channel as records (see YOUR CHANNEL), newest first.
 -   `iterate_subscriptions_in_channel`: Iterate over all the channels you are subscribed to.
 -   `liked_channel`: Retrieve the ID of the playlist of your liked videos.
