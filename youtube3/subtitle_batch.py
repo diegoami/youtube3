@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from . import download, likes
+from .channel import _channel_filter, _valid_channel_id
 from .download_batch import _checkpoint, _read_report
 
 
@@ -25,6 +26,7 @@ class SubtitleBatchPlan:
     access: download.AccessOptions
     unavailable: int = 0
     missing_dates: int = 0
+    channel_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -55,10 +57,6 @@ def _bounds(after, before):
 
 def _valid_video_id(value):
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{11}", value) is not None
-
-
-def _valid_channel_id(value):
-    return isinstance(value, str) and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", value) is not None
 
 
 def _utc_date(value):
@@ -124,6 +122,49 @@ def plan_liked_subtitles(videos=None, *, export=None, output="subs", languages, 
     return SubtitleBatchPlan(tuple(dates), tuple(dates.values()), source, after, before, output, languages,
                              auto_subtitles, transfer or download.TransferOptions(), access,
                              unavailable, missing_dates)
+
+
+def plan_channel_subtitles(client, *, channel=None, my_channel=False, output="subs", languages,
+                           auto_subtitles=False, published_after=None, published_before=None,
+                           transfer=None, access=None):
+    """Freeze a subtitle selection from a channel's uploads.
+
+    Supply a YoutubeClient or a zero-argument client factory. A factory is
+    called only after local argument validation. Named channels include public
+    uploads only. Date bounds apply to video publication in UTC.
+    """
+    if (channel is None) == (not my_channel):
+        raise ValueError("Choose one channel source: ID or @handle, or the active channel")
+    _channel_filter(channel)
+    after, before = _bounds(published_after, published_before)
+    languages = download._subtitle_languages(languages, auto_subtitles)
+    output = Path(output).expanduser()
+    access = access or download.AccessOptions()
+    download._check_cookie_paths(access, output)
+    client = client() if callable(client) else client
+    channel_id, playlist_id = client.resolve_uploads(channel)
+    dates = {}
+    unavailable = missing_dates = 0
+    for item, details in client._iterate_upload_resources(playlist_id):
+        content = item["contentDetails"]
+        video = content["videoId"]
+        if not _valid_video_id(video):
+            raise ValueError("Invalid video ID in channel uploads")
+        if details is None or (not my_channel and details.get("status", {}).get("privacyStatus") != "public"):
+            unavailable += 1
+            continue
+        published = _utc_date(content.get("videoPublishedAt"))
+        if after is not None or before is not None:
+            if published is None:
+                missing_dates += 1
+                continue
+            instant = datetime.fromisoformat(published)
+            if (after is not None and instant < after) or (before is not None and instant >= before):
+                continue
+        dates.setdefault(video, published)
+    return SubtitleBatchPlan(tuple(dates), tuple(dates.values()), f"Channel uploads ({channel_id})",
+                             after, before, output, languages, auto_subtitles,
+                             transfer or download.TransferOptions(), access, unavailable, missing_dates, channel_id)
 
 
 def download_subtitle_batch(plan, *, continue_on_error=False, report=None):

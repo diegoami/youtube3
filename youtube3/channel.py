@@ -2,8 +2,23 @@
 
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 
 from .likes import write_json_atomically
+
+
+def _valid_channel_id(value):
+    return isinstance(value, str) and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", value) is not None
+
+
+def _channel_filter(channel):
+    if channel is None:
+        return {"mine": True}
+    if _valid_channel_id(channel):
+        return {"id": channel}
+    if isinstance(channel, str) and re.fullmatch(r"@[\w.\-·]+", channel):
+        return {"forHandle": channel}
+    raise ValueError("Expected a channel ID or @handle")
 
 
 def video_record(item, details):

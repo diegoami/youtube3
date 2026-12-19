@@ -45,45 +45,39 @@ A watch link containing a playlist still selects only that video.
 Existing files are preserved and interrupted downloads can resume.
 After this feature is released, install it with `pip install "youtube3[download]"`.
 
-Download subtitle files alone from Python with the same optional download extra.
+### Subtitle downloads
 
-```python
-from youtube3.download import download_subtitles, plan_subtitles
-
-plan = plan_subtitles("BaW_jenozKc", "./subs", ["de", "en"], auto_subtitles=True)
-for track in download_subtitles(plan):
-    print(track.language, track.status, track.path)
-```
-
-Planning validates local arguments without loading yt-dlp or creating files.
-Execution looks up the video once, matches each exact language, prefers manual
-tracks and uses original automatic captions when opted in. It prefers VTT and
-keeps the original format otherwise. Automatic files have an additional
-`.auto` suffix before the extension. Each complete file is published atomically.
-A missing track leaves other languages eligible for download. Subtitle files
-are independent of media download archives.
-
-
-Select subtitles from current likes with `--likes` or from a saved likes
-export with `--from EXPORT.json`.
+Use the download extra to save subtitle files without transferring audio or video.
+Choose one source and preview its selection before adding `--apply`.
 
 ```bash
 youtube3 download subtitles --likes --profile my-channel --liked-after 2026-10-01 --liked-before 2026-11-01 --subtitles de,en
-youtube3 download subtitles --from EXPORT.json --subtitles de,en --auto-subtitles --output subs --apply
+youtube3 download subtitles --from EXPORT.json --subtitles de,en --auto-subtitles --output subs
+youtube3 download subtitles --channel @example --published-after 2026-10-01 --published-before 2026-11-01 --subtitles de
+youtube3 download subtitles --my-channel --profile my-channel --subtitles de
 ```
 
-The default preview lists the selected IDs and skips without probing tracks or
-writing output. Current likes use the selected OAuth profile. Export preview
-works offline. The bounds use the UTC date of the like, inclusive at the start
-and exclusive at the end. Use `--only-channel CHANNEL_ID` to narrow either source.
-Missing languages are reported per video. Ordinary failures stop after the
-current video unless you pass `--continue-on-error`. Rate limits and bot
-challenges always stop the batch.
+- **Current likes and exports** use the date of the like. Use
+  `--only-channel CHANNEL_ID` to narrow either source. Current likes use the
+  selected OAuth profile. Export preview works offline.
+- **Channel uploads** use the video's publication date. `--channel` accepts a
+  channel ID or `@handle` and lists public uploads, including Shorts and archived
+  streams when the uploads playlist includes them. `--my-channel` selects uploads
+  visible to the active OAuth profile. Preview shows the resolved channel ID.
+- Date ranges use UTC with an inclusive start and an exclusive end. The
+  preview displays the selected IDs and skip counts without checking tracks
+  or writing output. OAuth for account and channel discovery is separate from
+  optional yt-dlp cookies for track retrieval.
 
-From Python, call `plan_liked_subtitles(client.iterate_liked_videos(), languages=["de"])`
-or `plan_liked_subtitles(export="EXPORT.json", languages=["de"])` from
-`youtube3.subtitle_batch`, then pass the plan to `download_subtitle_batch(plan)`.
+Execution looks up each video once, matches each exact language and prefers
+manual tracks. `--auto-subtitles` allows original automatic captions when a manual
+track is unavailable. Files use names such as `VIDEO_ID.de.vtt` or
+`VIDEO_ID.de.auto.vtt`. VTT is preferred and otherwise the available format is
+kept. Subtitle files are independent of media download archives.
 
+Missing languages are reported per video and other languages continue. Ordinary
+failures stop the batch after the current video unless you pass
+`--continue-on-error`. Rate limits and bot challenges always stop the batch.
 Use a new report path with `--apply` to checkpoint each track as it finishes.
 
 ```bash
@@ -92,17 +86,37 @@ youtube3 download retry subtitles-run.json
 youtube3 download retry subtitles-run.json --apply --report subtitles-resumed.json
 ```
 
-Retry uses the report's frozen selection. It checks completed file contents
-and retries failed, unattempted, missing or damaged **files**. Tracks that
-were reported as missing or unavailable remain recorded for a future fresh
-selection. Supply cookie access again if the initial run used it. Retry
-preview only reads the report and completed local files. The optional new
-report carries forward completed and outstanding tracks.
+Retry previews outstanding pairs from the frozen report without reloading likes
+or uploads. Applying the retry transfers failed or unattempted tracks and
+repairs missing or damaged completed files. Tracks previously reported as
+missing or unavailable can be checked in a fresh selection. Supply cookie access
+again if the initial run used it. The optional new report carries forward
+completed and outstanding tracks.
 
-In Python, pass `report=` to `download_subtitle_batch`. Load recovery with
-`plan_subtitle_retry("subtitles-run.json")` from `youtube3.subtitle_batch`.
-Inspect `retry.pending` and call `retry.apply(report="subtitles-resumed.json")`
-when ready.
+Plan a single video locally from Python, or use the same batch functions as the CLI.
+
+```python
+from youtube3.download import download_subtitles, plan_subtitles
+from youtube3.subtitle_batch import download_subtitle_batch, plan_liked_subtitles, plan_subtitle_retry
+
+plan = plan_subtitles("BaW_jenozKc", "./subs", ["de", "en"], auto_subtitles=True)
+for track in download_subtitles(plan):
+    print(track.language, track.status, track.path)
+
+batch = plan_liked_subtitles(export="EXPORT.json", languages=["de"])
+download_subtitle_batch(batch, report="subtitles-run.json")
+retry = plan_subtitle_retry("subtitles-run.json")
+print(retry.pending)
+retry.apply(report="subtitles-resumed.json")
+```
+
+With a configured `YoutubeClient`, pass `client.iterate_liked_videos()` to
+`plan_liked_subtitles` for current likes. For uploads, call
+`plan_channel_subtitles(client, channel="@example", languages=["de"])` or use
+`my_channel=True` in place of `channel`, then pass the plan to
+`download_subtitle_batch`.
+
+### Playlist downloads
 
 Preview a public playlist, or a range using **1-based, inclusive** positions:
 
@@ -899,6 +913,7 @@ The methods of `YoutubeClient`:
 -   `get_subscriptions_channel_ids`: Retrieve one page of the IDs and titles of the channels you are subscribed to.
 -   `get_channels`: Retrieve your own channel's content details.
 -   `uploads_playlist`: Retrieve the id of your own channel's uploads playlist.
+-   `resolve_uploads`: Resolve the channel and uploads playlist IDs from a channel ID, handle or active profile.
 -   `iterate_channel_videos`: Iterate over the videos uploaded to your channel as records (see YOUR CHANNEL), newest first.
 -   `iterate_subscriptions_in_channel`: Iterate over all the channels you are subscribed to.
 -   `liked_channel`: Retrieve the ID of the playlist of your liked videos.
