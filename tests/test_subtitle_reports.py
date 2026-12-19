@@ -144,3 +144,30 @@ def test_backend_error_details_are_excluded(monkeypatch, tmp_path):
     assert download_subtitle_batch(plan(tmp_path), report=report, continue_on_error=True).failed
     assert "synthetic" not in report.read_text(encoding="utf-8")
     assert len(plan_subtitle_retry(report).pending) == 4
+
+
+def test_retry_report_cannot_overwrite_track_through_output_alias(monkeypatch, tmp_path):
+    source = tmp_path / "run.json"
+    initial = plan(tmp_path)
+
+    def tracks(selection, **kwargs):
+        return (save(selection, language) for language in selection.languages)
+
+    monkeypatch.setattr(download, "_subtitle_results", tracks)
+    download_subtitle_batch(initial, report=source)
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(initial.output, target_is_directory=True)
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Directory symlinks require additional privileges on Windows")
+        raise
+    payload = json.loads(source.read_text(encoding="utf-8"))
+    payload["output"] = str(alias)
+    source.write_text(json.dumps(payload), encoding="utf-8")
+    track = initial.output / f"{VIDEO}.de.vtt"
+    track.unlink()
+
+    with pytest.raises(download.DownloadError, match="must differ from output directory and track paths"):
+        plan_subtitle_retry(source).apply(report=track)
+    assert not track.exists()
