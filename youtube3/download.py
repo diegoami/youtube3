@@ -1,9 +1,11 @@
 """Optional public-video downloads, independent of the YouTube Data API."""
 
 import io
+import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -528,3 +530,164 @@ def list_formats(video, *, access=None):
             return [{field: item.get(field) for field in fields} for item in info.get("formats") or []]
     except (getattr(yt_dlp.utils, "YoutubeDLError", yt_dlp.utils.DownloadError), OSError) as error:
         raise _extraction_error(error, access) from None
+
+
+@dataclass(frozen=True)
+class SubtitlePlan:
+    """One video and its exact, ordered subtitle languages."""
+
+    video_id: str
+    output: Path
+    languages: tuple[str, ...]
+    auto_subtitles: bool
+    transfer: TransferOptions
+    access: AccessOptions
+
+
+@dataclass(frozen=True)
+class SubtitleResult:
+    video_id: str
+    language: str
+    status: str
+    path: Path | None = None
+    blocked: bool = False
+
+
+def plan_subtitles(video, output, languages, *, auto_subtitles=False, transfer=None, access=None):
+    """Plan a subtitle-only download locally without probing tracks or reading cookies."""
+    video_id = video_url(video).split("v=")[-1]
+    if isinstance(languages, str):
+        raise ValueError("Provide a sequence of subtitle language codes")
+    media = MediaOptions(subtitles=tuple(languages), auto_subtitles=auto_subtitles)
+    if not media.subtitles:
+        raise ValueError("At least one subtitle language code is required")
+    if type(auto_subtitles) is not bool:
+        raise ValueError("Automatic subtitles must be a boolean")
+    output = Path(output).expanduser()
+    access = access or AccessOptions()
+    _check_cookie_paths(access, output)
+    return SubtitlePlan(video_id, output, tuple(dict.fromkeys(media.subtitles)), auto_subtitles,
+                        transfer or TransferOptions(), access)
+
+
+def _subtitle_track(info, language, allow_auto):
+    manual = (info.get("subtitles") or {}).get(language, ())
+    automatic = info.get("automatic_captions") or {}
+    # YouTube's yt-dlp extractor exposes original ASR with an optional -orig
+    # alias. Translations in the same map carry the timedtext tlang parameter.
+    sources = [(manual, False)]
+    if allow_auto:
+        sources.extend((automatic.get(code, ()), True) for code in (f"{language}-orig", language))
+    for tracks, auto in sources:
+        available = []
+        for track in tracks:
+            url = track.get("url") or ""
+            query = parse_qs(urlsplit(url).query, keep_blank_values=True)
+            if "tlang" in query or not re.fullmatch(r"[a-zA-Z0-9]{1,12}", track.get("ext") or ""):
+                continue
+            if track.get("data") is not None or url:
+                available.append(track)
+        if available:
+            return next((track for track in available if track["ext"] == "vtt"), available[0]), auto
+    return None, False
+
+
+def _subtitle_path(output, video_id, language, extension, auto):
+    suffix = ".auto" if auto else ""
+    return output / f"{video_id}.{language}{suffix}.{extension}"
+
+
+def _complete_subtitle(path):
+    return not path.is_symlink() and path.is_file() and path.stat().st_size > 0
+
+
+def _save_subtitle(downloader, info, track, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".youtube3-subtitle-", dir=path.parent) as directory:
+        temporary = Path(directory) / path.name
+        if track.get("data") is not None:
+            temporary.write_bytes(track["data"].encode("utf-8"))
+        else:
+            request = dict(track)
+            request.setdefault("http_headers", info.get("http_headers"))
+            success, _ = downloader.dl(str(temporary), request, subtitle=True)
+            if not success:
+                raise DownloadError("Subtitle transfer failed")
+        if not _complete_subtitle(temporary):
+            raise DownloadError("Subtitle transfer produced no complete file")
+        os.replace(temporary, path)
+
+
+class _SubtitleLogger(_DownloadLogger):
+    """Track blocks signalled by the backend while suppressing signed URLs."""
+
+    def __init__(self):
+        super().__init__(quiet=True, sensitive=True)
+        self.blocked = False
+
+    def warning(self, message):
+        self.blocked |= _failure_message(message) != message
+
+    error = warning
+
+
+def _subtitle_results(plan):
+    yt_dlp = _backend()
+    options = dict(plan.transfer.backend_options(), quiet=True, skip_download=True,
+                   noplaylist=True, ignore_no_formats_error=True,
+                   extractor_args={"youtube": {"skip": ["translated_subs"]}})
+    _session_options(options, plan.access)
+    logger = options["logger"] = _SubtitleLogger()
+    backend_error = getattr(yt_dlp.utils, "YoutubeDLError", yt_dlp.utils.DownloadError)
+    errors = (backend_error, OSError, DownloadError, ValueError)
+    if hasattr(yt_dlp, "networking"):
+        errors += (yt_dlp.networking.exceptions.RequestError,)
+
+    with yt_dlp.YoutubeDL(options) as downloader:
+        try:
+            info = downloader.extract_info(video_url(plan.video_id), download=False)
+        except errors as error:
+            logger.error(str(error))
+            unavailable = re.search(r"video (?:is )?(?:unavailable|private|has been removed)|private video",
+                                    str(error), re.IGNORECASE)
+            status = "unavailable" if unavailable and not logger.blocked else "failed"
+            for index, language in enumerate(plan.languages):
+                yield SubtitleResult(plan.video_id, language,
+                                     "unattempted" if logger.blocked and index else status,
+                                     blocked=logger.blocked and index == 0)
+            return
+        if not info or logger.blocked:
+            for index, language in enumerate(plan.languages):
+                yield SubtitleResult(plan.video_id, language,
+                                     ("unattempted" if index else "failed") if logger.blocked else "unavailable",
+                                     blocked=logger.blocked and index == 0)
+            return
+
+        for language in plan.languages:
+            if logger.blocked:
+                yield SubtitleResult(plan.video_id, language, "unattempted")
+                continue
+            track, auto = _subtitle_track(info, language, plan.auto_subtitles)
+            if track is None:
+                yield SubtitleResult(plan.video_id, language, "missing")
+                continue
+            path = _subtitle_path(plan.output, plan.video_id, language, track["ext"], auto)
+            try:
+                _check_cookie_paths(plan.access, path)
+                status = "already_present"
+                if not _complete_subtitle(path):
+                    _save_subtitle(downloader, info, track, path)
+                    status = "saved"
+            except errors as error:
+                logger.error(str(error))
+                yield SubtitleResult(plan.video_id, language, "failed", blocked=logger.blocked)
+            else:
+                yield SubtitleResult(plan.video_id, language, status, path, logger.blocked)
+
+
+def download_subtitles(plan):
+    """Download only the planned tracks and return one outcome per language."""
+    # Revalidate public plans before using fields in output paths.
+    checked = plan_subtitles(plan.video_id, plan.output, plan.languages, auto_subtitles=plan.auto_subtitles,
+                             transfer=plan.transfer, access=plan.access)
+    return tuple(_subtitle_results(checked))
