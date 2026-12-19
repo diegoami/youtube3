@@ -64,6 +64,26 @@ A missing track leaves other languages eligible for download. Subtitle files
 are independent of media download archives.
 
 
+Select subtitles from current likes with `--likes` or from a saved likes
+export with `--from EXPORT.json`.
+
+```bash
+youtube3 download subtitles --likes --profile my-channel --liked-after 2026-10-01 --liked-before 2026-11-01 --subtitles de,en
+youtube3 download subtitles --from EXPORT.json --subtitles de,en --auto-subtitles --output subs --apply
+```
+
+The default preview lists the selected IDs and skips without probing tracks or
+writing output. Current likes use the selected OAuth profile. Export preview
+works offline. The bounds use the UTC date of the like, inclusive at the start
+and exclusive at the end. Use `--only-channel CHANNEL_ID` to narrow either source.
+Missing languages are reported per video. Ordinary failures stop after the
+current video unless you pass `--continue-on-error`. Rate limits and bot
+challenges always stop the batch.
+
+From Python, call `plan_liked_subtitles(client.iterate_liked_videos(), languages=["de"])`
+or `plan_liked_subtitles(export="EXPORT.json", languages=["de"])` from
+`youtube3.subtitle_batch`, then pass the plan to `download_subtitle_batch(plan)`.
+
 Preview a public playlist, or a range using **1-based, inclusive** positions:
 
 ```bash

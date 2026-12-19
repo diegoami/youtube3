@@ -553,9 +553,7 @@ class SubtitleResult:
     blocked: bool = False
 
 
-def plan_subtitles(video, output, languages, *, auto_subtitles=False, transfer=None, access=None):
-    """Plan a subtitle-only download locally without probing tracks or reading cookies."""
-    video_id = video_url(video).split("v=")[-1]
+def _subtitle_languages(languages, auto_subtitles):
     if isinstance(languages, str):
         raise ValueError("Provide a sequence of subtitle language codes")
     media = MediaOptions(subtitles=tuple(languages), auto_subtitles=auto_subtitles)
@@ -563,10 +561,17 @@ def plan_subtitles(video, output, languages, *, auto_subtitles=False, transfer=N
         raise ValueError("At least one subtitle language code is required")
     if type(auto_subtitles) is not bool:
         raise ValueError("Automatic subtitles must be a boolean")
+    return tuple(dict.fromkeys(media.subtitles))
+
+
+def plan_subtitles(video, output, languages, *, auto_subtitles=False, transfer=None, access=None):
+    """Plan a subtitle-only download locally without probing tracks or reading cookies."""
+    video_id = video_url(video).split("v=")[-1]
+    languages = _subtitle_languages(languages, auto_subtitles)
     output = Path(output).expanduser()
     access = access or AccessOptions()
     _check_cookie_paths(access, output)
-    return SubtitlePlan(video_id, output, tuple(dict.fromkeys(media.subtitles)), auto_subtitles,
+    return SubtitlePlan(video_id, output, languages, auto_subtitles,
                         transfer or TransferOptions(), access)
 
 
